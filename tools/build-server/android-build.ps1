@@ -18,6 +18,9 @@ param(
   [string[]]$Tasks,
   [string[]]$ExtraArgs = @(),
   [switch]$Release,
+  # Full release-signed build with every signature check, for proving the signing path only: output goes to
+  # artifacts\<Repo>\signing-check (NOT for distribution), the version-code ledger is neither checked nor updated.
+  [switch]$VerifyOnly,
   [int]$VersionCode = 0,
   [string]$ApiBaseUrl = ''
 )
@@ -43,6 +46,7 @@ $Config = @{
   }
 }
 $C = $Config[$Repo]
+if ($VerifyOnly) { $Release = [switch]$true; if ($VersionCode -lt 1) { $VersionCode = 1 } }
 if (-not $Tasks) { $Tasks = if ($Release) { $C.ReleaseTasks } else { @('testDebugUnitTest', 'assembleDebug') } }
 $RepoDir = Join-Path $Root "repositories\$Repo"
 $ProjectDir = Join-Path $RepoDir $C.ProjectDir
@@ -98,7 +102,7 @@ try {
     $Highest = 0
     if (Test-Path $Ledger) { Import-Csv $Ledger | ForEach-Object { if ([int]$_.VersionCode -gt $Highest) { $Highest = [int]$_.VersionCode } } }
     git -C $RepoDir tag --list 'v*-build.*' | ForEach-Object { if ($_ -match '-build\.(\d+)$' -and [int]$Matches[1] -gt $Highest) { $Highest = [int]$Matches[1] } }
-    if ($VersionCode -le $Highest) { "VERSIONCODE: $VersionCode is not greater than the highest distributed build ($Highest)"; exit 9 }
+    if (-not $VerifyOnly -and $VersionCode -le $Highest) { "VERSIONCODE: $VersionCode is not greater than the highest distributed build ($Highest)"; exit 9 }
 
     # The keystore must hold the approved certificate before anything is built.
     $env:FSM_SIGN_STOREPASS = $StorePass
@@ -115,7 +119,7 @@ try {
       if ($ApiBaseUrl -notmatch '^https://') { "SIGNING: FSMToolbox release builds need -ApiBaseUrl https://host/"; exit 8 }
       $GradleArgs += "-PapiBaseUrl=$ApiBaseUrl"
     }
-    $Label = "$Repo-$Version-vc$VersionCode-$Short-$Stamp"
+    $Label = if ($VerifyOnly) { "SIGNCHECK-NOT-FOR-DISTRIBUTION-$Repo-$Version-vc$VersionCode-$Short-$Stamp" } else { "$Repo-$Version-vc$VersionCode-$Short-$Stamp" }
   } else {
     $Label = "$Repo-$Version-$Short-$Stamp"
   }
@@ -145,11 +149,11 @@ try {
     Get-ChildItem (Join-Path $ProjectDir 'app\build\test-results') -Recurse -Filter '*.xml' -ErrorAction SilentlyContinue | ForEach-Object {
       [xml]$x = Get-Content $_.FullName
       $Tests += [int]$x.testsuite.tests; $Failed += [int]$x.testsuite.failures + [int]$x.testsuite.errors
-      foreach ($c in $x.testsuite.testcase) { if ($c.failure -or $c.error) { $FailedNames += "$($c.classname) > $($c.name)" } }
+      foreach ($tc in $x.testsuite.testcase) { if ($tc.failure -or $tc.error) { $FailedNames += "$($tc.classname) > $($tc.name)" } }
     }
   }
 
-  $OutDir = if ($Release) { Join-Path $Root "artifacts\$Repo\release" } else { Join-Path $Root "artifacts\$Repo" }
+  $OutDir = if ($VerifyOnly) { Join-Path $Root "artifacts\$Repo\signing-check" } elseif ($Release) { Join-Path $Root "artifacts\$Repo\release" } else { Join-Path $Root "artifacts\$Repo" }
   New-Item -ItemType Directory -Force $OutDir | Out-Null
   $SumFile = Join-Path $OutDir "$Label.sha256"
   $Apks = @()
@@ -162,7 +166,7 @@ try {
     if ($Release) {
       # apksigner: valid signature, exactly one signer, and it is the approved certificate.
       $Report = cmd /c "`"$BuildTools\apksigner.bat`" verify --verbose --print-certs `"$($a.FullName)`" 2>&1" | Out-String
-      $Signers = ([regex]::Matches($Report, 'Signer #\d+ certificate SHA-256 digest:\s*([0-9a-f]{64})')) | ForEach-Object { $_.Groups[1].Value }
+      $Signers = @([regex]::Matches($Report, 'Signer #\d+ certificate SHA-256 digest:\s*([0-9a-f]{64})') | ForEach-Object { $_.Groups[1].Value })
       $Badging = cmd /c "`"$BuildTools\aapt2.exe`" dump badging `"$($a.FullName)`" 2>&1" | Select-Object -First 1
       $Pkg = if ($Badging -match "name='([^']+)'") { $Matches[1] }; $Vc = if ($Badging -match "versionCode='(\d+)'") { [int]$Matches[1] }
       "apksigner $($a.Name):`n$Report`nbadging: $Badging" | Add-Content -Encoding UTF8 $Log
@@ -178,12 +182,12 @@ try {
   }
   $LogHash = (Get-FileHash $Log -Algorithm SHA256).Hash.ToLower()
   "$LogHash  $(Split-Path $Log -Leaf)" | Add-Content -Encoding ASCII $SumFile
-  if ($Release -and $Rc -eq 0) {
+  if ($Release -and -not $VerifyOnly -and $Rc -eq 0) {
     [pscustomobject]@{ Date = (Get-Date -Format s); VersionCode = $VersionCode; Version = $Version; Sha = $Sha; Certificate = $Pinned; Apks = ($Exported -join ' | ') } |
       Export-Csv -Append -NoTypeInformation -Path (Join-Path $Root "release-ledger\$Repo.csv")
   }
 
-  "RESULT repo=$Repo ref=$Ref sha=$Sha version=$Version release=$($Release.IsPresent) versionCode=$VersionCode exit=$Rc tests=$Tests failed=$Failed duration=${Duration}s"
+  "RESULT repo=$Repo ref=$Ref sha=$Sha version=$Version release=$($Release.IsPresent) verifyOnly=$($VerifyOnly.IsPresent) versionCode=$VersionCode exit=$Rc tests=$Tests failed=$Failed duration=${Duration}s"
   $FailedNames | ForEach-Object { "FAILED $_" }
   $Verify | ForEach-Object { $_ }
   $Exported | ForEach-Object { "APK $_" }
