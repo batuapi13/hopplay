@@ -1,6 +1,14 @@
 package com.hopplay.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Lock
+import com.hopplay.fs.FsEntry
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -50,6 +58,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -66,34 +76,50 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
+/** Content column cap so phones and tablets both get a readable measure. */
+private val MaxContentWidth = 880.dp
+/** Below this width the layouts stay single-column. */
+private val TabletWidth = 600.dp
+
 @Composable
 fun HomeScreen(vm: AppViewModel, onAddLocal: () -> Unit) {
     var editing by remember { mutableStateOf<Connection?>(null) }
     var trustReset by remember { mutableStateOf<Connection?>(null) }
     var showHistory by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
+    // Start remote/D-pad focus on the first action so TV users can navigate immediately.
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
     Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.statusBarsPadding().padding(16.dp)) {
-            Text("HopPlay", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-            Text("Play directly from your files. No media server required.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 16.dp).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(onClick = { editing = Connection(name = "", protocol = Protocol.SFTP, port = 22) }) { Text("+ SFTP") }
-                OutlinedButton(onClick = onAddLocal) { Text("+ Local") }
-                OutlinedButton(onClick = { editing = Connection(name = "", protocol = Protocol.SMB, port = 445) }) { Text("+ SMB") }
-            }
-            if (vm.recentHistory.isNotEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("CONTINUE WATCHING", style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.secondary, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { showHistory = true }) { Text("History") }
+        // One scrollable column (the library no longer gets squeezed by the sections above it).
+        // Content is capped at MaxContentWidth and the library switches to two columns on tablets.
+        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+            val columns = if (maxWidth >= TabletWidth) 2 else 1
+            LazyColumn(Modifier.widthIn(max = MaxContentWidth).fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+                item {
+                    Text("HopPlay", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+                    Text("Play directly from your files. No media server required.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 16.dp).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(onClick = { editing = Connection(name = "", protocol = Protocol.SFTP, port = 22) }, modifier = Modifier.focusRequester(firstFocus)) { Text("+ SFTP") }
+                        OutlinedButton(onClick = onAddLocal) { Text("+ Local") }
+                        OutlinedButton(onClick = { editing = Connection(name = "", protocol = Protocol.SMB, port = 445) }) { Text("+ SMB") }
+                    }
                 }
-                vm.recentHistory.filter { !it.completed && it.positionMs > 0 }
-                    .take(3).forEach { h ->
-                        Column(Modifier.fillMaxWidth().clickable { vm.openHistory(h) }.padding(vertical = 6.dp)) {
+                val continueWatching = vm.recentHistory.filter { !it.completed && it.positionMs > 0 }.take(3)
+                if (continueWatching.isNotEmpty()) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("CONTINUE WATCHING", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { showHistory = true }) { Text("History") }
+                        }
+                    }
+                    items(continueWatching, key = { "cw|" + it.connectionId + "|" + it.path }) { h ->
+                        Column(Modifier.fillMaxWidth().clickable { vm.openHistory(h) }.tvFocusRing().padding(vertical = 6.dp)) {
                             Text(h.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodyMedium)
                             Text("Resume ${com.hopplay.player.formatTime(h.positionMs)}" +
@@ -102,46 +128,41 @@ fun HomeScreen(vm: AppViewModel, onAddLocal: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-            }
-            if (vm.favouriteFolders.isNotEmpty()) {
-                Text("FAVOURITE FOLDERS", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary)
-                vm.favouriteFolders.take(5).forEach { pin ->
-                    val conn = vm.connections.firstOrNull { it.id == pin.connectionId }
-                    if (conn != null) {
-                        TextButton(onClick = { vm.openFavourite(pin) }) {
-                            Icon(Icons.Filled.FolderOpen, contentDescription = null)
-                            Text("  " + conn.name + " · " + pin.path.substringAfterLast('/').ifBlank { "/" },
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (vm.favouriteFolders.isNotEmpty()) {
+                    item {
+                        Text("FAVOURITE FOLDERS", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary)
+                    }
+                    items(vm.favouriteFolders.take(5), key = { it.connectionId + "|" + it.path }) { pin ->
+                        val conn = vm.connections.firstOrNull { it.id == pin.connectionId }
+                        if (conn != null) {
+                            TextButton(onClick = { vm.openFavourite(pin) }) {
+                                Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                                Text("  " + conn.name + " · " + pin.path.substringAfterLast('/').ifBlank { "/" },
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
-            }
-            Text("LIBRARY", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.padding(bottom = 8.dp))
-            if (vm.connections.isEmpty()) Text("Add an SFTP server to browse and stream your media.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            LazyColumn {
-                items(vm.connections, key = { it.id }) { c ->
-                    Card(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                            Row(Modifier.fillMaxWidth().clickable { vm.openConnection(c) }.padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (c.protocol == Protocol.SFTP) "🔒 " else if (c.protocol == Protocol.SMB) "🖧 " else "📁 ")
-                                Column(Modifier.weight(1f)) {
-                                    Text(c.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(if (c.protocol == Protocol.LOCAL) "On this device"
-                                        else "${c.protocol.name} · ${c.host}", style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Text("›", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                if (c.protocol == Protocol.SFTP) TextButton(onClick = { trustReset = c }) { Text("Host key") }
-                                if (c.protocol != Protocol.LOCAL) TextButton(onClick = { editing = c }) { Text("Edit") }
-                                TextButton(onClick = { vm.delete(c) }) { Text("Delete") }
-                            }
+                item {
+                    Text("LIBRARY", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
+                    if (vm.connections.isEmpty()) Text("Add an SFTP server to browse and stream your media.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                items(vm.connections.chunked(columns), key = { row -> row.joinToString("|") { it.id } }) { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        row.forEach { c ->
+                            ConnectionCard(
+                                c, Modifier.weight(1f),
+                                onOpen = { vm.openConnection(c) },
+                                onHostKey = { trustReset = c },
+                                onEdit = { editing = c },
+                                onDelete = { vm.delete(c) },
+                            )
                         }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -320,30 +341,87 @@ fun BrowseScreen(vm: AppViewModel) {
             Box(Modifier.fillMaxSize()) {
                 when {
                     vm.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    vm.error != null -> Text("Error: ${vm.error}", Modifier.padding(16.dp))
+                    vm.error != null -> Column(
+                        Modifier.align(Alignment.Center).padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Error: ${vm.error}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = vm::reload) { Text("Retry") }
+                    }
                     vm.entries.isEmpty() -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Filled.FolderOpen, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Nothing playable here", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    else -> LazyColumn {
-                        items(vm.entries, key = { it.path }) { e ->
-                            val playable = !e.isDir && com.hopplay.fs.MediaTypes.isPlayable(e.name)
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                                    .clickable(enabled = e.isDir || playable) { if (e.isDir) vm.openDir(e) else vm.play(e) }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    if (e.isDir) Icons.Filled.Folder else if (playable) Icons.Filled.Movie else Icons.Filled.Subtitles,
-                                    contentDescription = null,
-                                    tint = if (e.isDir) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(e.name, Modifier.padding(start = 16.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    else -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        // Two columns on tablets so rows are not stretched across the whole screen.
+                        val columns = if (maxWidth >= TabletWidth) 2 else 1
+                        LazyColumn(Modifier.widthIn(max = MaxContentWidth).fillMaxSize()) {
+                            items(vm.entries.chunked(columns), key = { row -> row.joinToString("|") { it.path } }) { row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    row.forEach { e -> BrowseRow(vm, e, Modifier.weight(1f)) }
+                                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowseRow(vm: AppViewModel, e: FsEntry, modifier: Modifier) {
+    val playable = !e.isDir && com.hopplay.fs.MediaTypes.isPlayable(e.name)
+    Row(
+        modifier.heightIn(min = 52.dp)
+            .clickable(enabled = e.isDir || playable) { if (e.isDir) vm.openDir(e) else vm.play(e) }
+            .tvFocusRing()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (e.isDir) Icons.Filled.Folder else if (playable) Icons.Filled.Movie else Icons.Filled.Subtitles,
+            contentDescription = null,
+            tint = if (e.isDir) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(e.name, Modifier.weight(1f).padding(start = 16.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ConnectionCard(
+    c: Connection, modifier: Modifier,
+    onOpen: () -> Unit, onHostKey: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit,
+) {
+    Card(modifier.padding(vertical = 5.dp)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).tvFocusRing().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    when (c.protocol) {
+                        Protocol.SFTP -> Icons.Filled.Lock
+                        Protocol.SMB -> Icons.Filled.Dns
+                        else -> Icons.Filled.Folder
+                    },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(end = 12.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(c.name, style = MaterialTheme.typography.titleMedium)
+                    Text(if (c.protocol == Protocol.LOCAL) "On this device"
+                        else "${c.protocol.name} · ${c.host}", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Open",
+                    tint = MaterialTheme.colorScheme.primary)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (c.protocol == Protocol.SFTP) TextButton(onClick = onHostKey) { Text("Host key") }
+                if (c.protocol != Protocol.LOCAL) TextButton(onClick = onEdit) { Text("Edit") }
+                TextButton(onClick = onDelete) { Text("Delete") }
             }
         }
     }

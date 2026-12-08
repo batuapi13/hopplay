@@ -109,6 +109,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         navigate(stack.last(), push = false)
     }
 
+    /** Re-list the current folder (used by the browse error Retry button). */
+    fun reload() { if (stack.isNotEmpty()) navigate(stack.last(), push = false) }
+
     fun home() {
         screen = Screen.HOME
         entries = emptyList()

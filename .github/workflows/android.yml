@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      build_number: ${{ steps.publish_number.outputs.build_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -17,6 +19,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
+      # One versionCode sequence for CI and the Dash build server: never below the run number, and always
+      # above every published v*-build.N tag (Dash-distributed builds are tagged the same way).
+      - name: Monotonic build number
+        run: |
+          set -euo pipefail
+          highest=$(git ls-remote --tags origin 'v*-build.*' | sed -nE 's#.*-build\.([0-9]+)(\^\{\})?$#\1#p' | sort -n | tail -n1)
+          next=$(( ${highest:-0} + 1 ))
+          build=$(( GITHUB_RUN_NUMBER > next ? GITHUB_RUN_NUMBER : next ))
+          echo "HOPPLAY_BUILD_NUMBER=$build" >> "$GITHUB_ENV"
+          echo "build number $build (run $GITHUB_RUN_NUMBER, highest tag ${highest:-none})"
       - name: Run JVM unit tests
         run: gradle --no-daemon testDebugUnitTest
       # PRs compile with ephemeral debug keys for validation only. They never
@@ -40,7 +52,6 @@ jobs:
           echo "HOPPLAY_STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
           echo "HOPPLAY_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
           echo "HOPPLAY_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
-          echo "HOPPLAY_BUILD_NUMBER=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
       - name: Assemble FFmpeg-enabled debug APK
         run: gradle --no-daemon assembleDebug -Pffmpeg=true
       - name: Verify both architecture APKs exist
@@ -50,6 +61,21 @@ jobs:
           ls -lh app/build/outputs/apk/debug/
           test -s app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
           test -s app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+      - name: Verify signer is the approved permanent certificate
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          approved=$(grep -oiE '[0-9a-f]{64}' signing/release-certificate.sha256 | head -n1 | tr 'A-F' 'a-f' || true)
+          [[ -n "$approved" ]] || { echo "::error::signing/release-certificate.sha256 missing; refusing to publish"; exit 1; }
+          apksigner="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            signers=$("$apksigner" verify --verbose --print-certs "$apk" | grep -oE 'Signer #[0-9]+ certificate SHA-256 digest: [0-9a-f]{64}' | awk '{print $NF}')
+            [[ "$signers" == "$approved" ]] || { echo "::error::$apk signer '$signers' is not the approved certificate"; exit 1; }
+            echo "$apk verified: $approved"
+          done
+      - name: Expose build number
+        id: publish_number
+        run: echo "build_number=$HOPPLAY_BUILD_NUMBER" >> "$GITHUB_OUTPUT"
       - name: Upload ARM32 APK
         uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
@@ -92,7 +118,9 @@ jobs:
           set -euo pipefail
           VERSION=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
           test -n "$VERSION"
-          TAG="v${VERSION}-build.${GITHUB_RUN_NUMBER}"
+          BUILD_NUMBER="${{ needs.build.outputs.build_number }}"
+          test -n "$BUILD_NUMBER"
+          TAG="v${VERSION}-build.${BUILD_NUMBER}"
           test -s dist/arm32/app-armeabi-v7a-debug.apk
           test -s dist/arm64/app-arm64-v8a-debug.apk
           cp dist/arm32/app-armeabi-v7a-debug.apk "HopPlay-${TAG}-armeabi-v7a.apk"
@@ -108,7 +136,7 @@ jobs:
               "HopPlay-${TAG}-arm64-v8a.apk" \
               SHA256SUMS.txt \
               --target "$GITHUB_SHA" \
-              --title "HopPlay ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
+              --title "HopPlay ${VERSION} (build ${BUILD_NUMBER})" \
               --generate-notes \
               --latest
           fi

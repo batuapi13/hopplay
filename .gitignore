@@ -7,3 +7,9 @@ local.properties
 *.apk
 *.aab
 .kotlin/
+
+# Signing material never enters Git
+*.jks
+*.keystore
+*.p12
+keystore.properties

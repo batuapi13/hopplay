@@ -78,6 +78,11 @@ import com.hopplay.ui.player.SettingsDialog
 import com.hopplay.ui.player.TrackDialog
 import kotlinx.coroutines.delay
 import org.videolan.libvlc.util.VLCVideoLayout
+import android.view.KeyEvent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.input.key.onKeyEvent
 
 private enum class Dialog { NONE, AUDIO, SUBTITLES, SETTINGS, QUEUE, INFO, INSPECTOR }
 
@@ -130,6 +135,40 @@ fun VlcPlayerScreen(
 
     fun showFeedback(text: String) { feedback = text; feedbackToken++ }
     fun poke() { interaction++ }
+
+    // TV boxes: remote keys. Touch gestures keep working; these only add remote control.
+    // Controls hidden: Left/Right seek 10 s, Up/Down reveal controls, OK/Enter toggles play.
+    // Controls shown: Left/Right/Up/Down move focus across the bars (OK activates), so every button is reachable.
+    // Always: media keys, and Menu opens settings. Dialogs own their own keys.
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    fun handleRemoteKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        if (e.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) return false
+        if (locked || dialog != Dialog.NONE) return false
+        val code = e.nativeKeyEvent.keyCode
+        val dpad = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT ||
+            code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+        if (dpad && controlsVisible) { poke(); return false }
+        return when (code) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                session.togglePlay(); true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                session.seekBy(-10_000); showFeedback("« 10s"); true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                session.seekBy(10_000); showFeedback("10s »"); true
+            }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                controlsVisible = true; poke(); true
+            }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { session.next(); true }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { session.previous(); true }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> { dialog = Dialog.SETTINGS; true }
+            else -> false
+        }
+    }
 
     val saveLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) {
@@ -325,7 +364,10 @@ fun VlcPlayerScreen(
         )
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .focusRequester(focusRequester).focusable().onKeyEvent { handleRemoteKey(it) },
+    ) {
         AndroidView(
             factory = { c -> VLCVideoLayout(c).also { session.attach(it) } },
             modifier = Modifier.fillMaxSize(),

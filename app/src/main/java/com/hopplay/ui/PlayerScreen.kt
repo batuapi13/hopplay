@@ -33,6 +33,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import android.view.KeyEvent
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -186,7 +192,38 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
         player.seekTo(if (dur > 0) t.coerceAtMost(dur) else t)
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // TV remote keys (Android TV boxes); touch still works. Controls hidden: Left/Right seek 10 s,
+    // Up/Down show controls, OK toggles play. Controls shown: D-pad moves focus across the bars.
+    // Always: media keys, Menu shows controls. Dialogs own their own keys.
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    fun handleRemoteKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        if (e.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) return false
+        if (dialog != null) return false
+        val code = e.nativeKeyEvent.keyCode
+        val dpad = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT ||
+            code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+        if (dpad && controlsVisible) { tick++; return false }
+        return when (code) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (isPlaying) player.pause() else player.play(); tick++; true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-10_000); overlay = "⏪ 10s"; true }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(10_000); overlay = "10s ⏩"; true }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> {
+                controlsVisible = true; tick++; true
+            }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { player.seekToNextMediaItem(); true }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { player.seekToPreviousMediaItem(); true }
+            else -> false
+        }
+    }
+
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .focusRequester(focusRequester).focusable().onKeyEvent { handleRemoteKey(it) },
+    ) {
         AndroidView(
             factory = {
                 PlayerView(it).apply {
@@ -317,7 +354,8 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 TextButton(onClick = { dialog = 1 }) { Text("Subs", color = Color.White) }
                 TextButton(onClick = { dialog = 2 }) { Text("${speed}x", color = Color.White) }
             }
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x88000000)).padding(8.dp)) {
+            // Bottom controls keep a readable width on tablets.
+            Column(Modifier.align(Alignment.BottomCenter).widthIn(max = 960.dp).fillMaxWidth().background(Color(0x88000000)).padding(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(fmt(pos), color = Color.White)
                     Slider(
