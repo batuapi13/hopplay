@@ -114,7 +114,7 @@ fun HomeScreen(vm: AppViewModel, onAddLocal: () -> Unit) {
                         }
                     }
                     items(continueWatching, key = { "cw|" + it.connectionId + "|" + it.path }) { h ->
-                        Column(Modifier.fillMaxWidth().clickable { vm.openHistory(h) }.padding(vertical = 6.dp)) {
+                        Column(Modifier.fillMaxWidth().clickable { vm.openHistory(h) }.tvFocusRing().padding(vertical = 6.dp)) {
                             Text(h.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodyMedium)
                             Text("Resume ${com.hopplay.player.formatTime(h.positionMs)}" +
@@ -372,6 +372,7 @@ private fun BrowseRow(vm: AppViewModel, e: FsEntry, modifier: Modifier) {
     Row(
         modifier.heightIn(min = 52.dp)
             .clickable(enabled = e.isDir || playable) { if (e.isDir) vm.openDir(e) else vm.play(e) }
+            .tvFocusRing()
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -391,7 +392,7 @@ private fun ConnectionCard(
 ) {
     Card(modifier.padding(vertical = 5.dp)) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 8.dp),
+            Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).tvFocusRing().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     when (c.protocol) {
