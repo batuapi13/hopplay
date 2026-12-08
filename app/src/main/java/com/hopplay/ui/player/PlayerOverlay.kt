@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -127,13 +128,15 @@ fun PlayerBottomBar(
     // The slider shows the drag value locally and only seeks on release.
     var dragging by remember { mutableStateOf<Float?>(null) }
     val fraction = if (lengthMs > 0) (positionMs.toFloat() / lengthMs).coerceIn(0f, 1f) else 0f
+    // Controls keep a readable width on tablets; the scrim still spans the full screen.
     Column(
         modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.widthIn(max = 960.dp).fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(formatTime(((dragging ?: fraction) * lengthMs).toLong()), color = Color.White, style = MaterialTheme.typography.labelMedium)
             Slider(
                 value = dragging ?: fraction,
@@ -147,7 +150,7 @@ fun PlayerBottomBar(
             )
             Text(formatTime(lengthMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.widthIn(max = 960.dp).fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             BarIcon(Icons.Filled.SkipPrevious, "Previous file", enabled = true) { onPrevious() }
             BarIcon(Icons.Filled.Replay10, "Back 10 seconds", enabled = seekable) { onSeekBy(-10_000) }
             val (icon, desc) = when (state) {
