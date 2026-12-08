@@ -187,6 +187,11 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
         if (overlay != null) { delay(900); overlay = null }
     }
 
+    fun seekBy(ms: Long) {
+        val t = (player.currentPosition + ms).coerceAtLeast(0)
+        player.seekTo(if (dur > 0) t.coerceAtMost(dur) else t)
+    }
+
     // TV remote keys (Android TV boxes); touch still works. Controls hidden: Left/Right seek 10 s,
     // Up/Down show controls, OK toggles play. Controls shown: D-pad moves focus across the bars.
     // Always: media keys, Menu shows controls. Dialogs own their own keys.
@@ -213,11 +218,6 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { player.seekToPreviousMediaItem(); true }
             else -> false
         }
-    }
-
-    fun seekBy(ms: Long) {
-        val t = (player.currentPosition + ms).coerceAtLeast(0)
-        player.seekTo(if (dur > 0) t.coerceAtMost(dur) else t)
     }
 
     Box(
