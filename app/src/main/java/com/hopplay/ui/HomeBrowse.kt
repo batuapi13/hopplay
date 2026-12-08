@@ -58,6 +58,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -85,6 +87,9 @@ fun HomeScreen(vm: AppViewModel, onAddLocal: () -> Unit) {
     var trustReset by remember { mutableStateOf<Connection?>(null) }
     var showHistory by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
+    // Start remote/D-pad focus on the first action so TV users can navigate immediately.
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
     Surface(Modifier.fillMaxSize()) {
         // One scrollable column (the library no longer gets squeezed by the sections above it).
         // Content is capped at MaxContentWidth and the library switches to two columns on tablets.
@@ -99,7 +104,7 @@ fun HomeScreen(vm: AppViewModel, onAddLocal: () -> Unit) {
                         Modifier.fillMaxWidth().padding(vertical = 16.dp).horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(onClick = { editing = Connection(name = "", protocol = Protocol.SFTP, port = 22) }) { Text("+ SFTP") }
+                        Button(onClick = { editing = Connection(name = "", protocol = Protocol.SFTP, port = 22) }, modifier = Modifier.focusRequester(firstFocus)) { Text("+ SFTP") }
                         OutlinedButton(onClick = onAddLocal) { Text("+ Local") }
                         OutlinedButton(onClick = { editing = Connection(name = "", protocol = Protocol.SMB, port = 445) }) { Text("+ SMB") }
                     }
